@@ -14,6 +14,7 @@ import {
   MoreVertical,
   Phone,
   Printer,
+  RotateCcw,
   Scale,
   Trash2,
   Wallet,
@@ -34,6 +35,8 @@ export interface StudentCardActions {
   openDetails: (stu: Student) => void;
   openAssign: (stu: Student) => void;
   openTopup: (stu: Student) => void;
+  /** « Remettre le solde à 0 » : une écriture tracée ramène le crédit à zéro */
+  openResetCredit: (stu: Student) => void;
   openPayDebt: (stu: Student) => void;
   /** « Régulariser la situation » : tout l'argent de l'élève, corrigeable */
   openRepair: (stu: Student) => void;
@@ -422,6 +425,13 @@ function CardMenu({ stu, parent, actions }: { stu: Student; parent?: Parent; act
         </MenuButton>
         <MenuButton onClick={() => actions.openTopup(stu)} icon={<Wallet className="h-3.5 w-3.5 text-emerald-500" />}>
           Charger le solde
+        </MenuButton>
+        <MenuButton
+          onClick={() => actions.openResetCredit(stu)}
+          title="Remettre le crédit de l'élève à 0 — l'opération est tracée dans son historique"
+          icon={<RotateCcw className="h-3.5 w-3.5 text-amber-500" />}
+        >
+          Remettre le solde à 0
         </MenuButton>
         <MenuButton onClick={() => actions.openPayDebt(stu)} icon={<DollarSign className="h-3.5 w-3.5 text-rose-500" />}>
           Régler la dette
