@@ -134,6 +134,7 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
     push,
     updateItem,
     addBalance,
+    addLedgerLine,
     settleRegistrationFee,
     payRegistrationFeeCash,
     setStudentPassword,
@@ -159,6 +160,7 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
       push: s.push,
       updateItem: s.updateItem,
       addBalance: s.addBalance,
+      addLedgerLine: s.addLedgerLine,
       settleRegistrationFee: s.settleRegistrationFee,
       payRegistrationFeeCash: s.payRegistrationFeeCash,
       setStudentPassword: s.setStudentPassword,
@@ -184,6 +186,8 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
   const [repairStudentId, setRepairStudentId] = useState<string | null>(null);
   const [isAssignOpen, setIsAssignOpen] = useState(false);
   const [isTopupOpen, setIsTopupOpen] = useState(false);
+  const [resetCreditStudent, setResetCreditStudent] = useState<Student | null>(null);
+  const [resetCreditBusy, setResetCreditBusy] = useState(false);
   const [payDebtStudentId, setPayDebtStudentId] = useState<string | null>(null);
   const [isScanOpen, setIsScanOpen] = useState(false);
   const [isAlertLowBalanceOpen, setIsAlertLowBalanceOpen] = useState(false);
@@ -1338,6 +1342,52 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
     setSettleReg(false);
     setIsTopupOpen(true);
     setOverlayStudentId(null);
+  };
+
+  // « Remettre le solde à 0 » : une écriture tracée (du montant exact qui
+  // ramène le crédit à zéro) passe par le même chemin que les autres lignes du
+  // solde — elle déplace le solde ET laisse une trace datée dans l'historique
+  // de l'élève, visible sur sa fiche comme n'importe quelle transaction.
+  const openResetCredit = (stu: Student) => {
+    setResetCreditStudent(stu);
+    setOverlayStudentId(null);
+  };
+
+  const handleResetCredit = async () => {
+    const stu = resetCreditStudent;
+    if (!stu || resetCreditBusy) return;
+    const current = Math.round(stu.balance || 0);
+    if (current === 0) {
+      setResetCreditStudent(null);
+      addToast({ type: "info", title: "Solde déjà à 0", message: "Aucune écriture n'était nécessaire." });
+      return;
+    }
+    setResetCreditBusy(true);
+    // La ligne vaut l'opposé du solde actuel : un solde positif descend par un
+    // débit, un solde négatif remonte par un crédit — dans les deux cas, 0.
+    const res = await addLedgerLine({
+      studentId: stu.id,
+      amount: -current,
+      type: current > 0 ? "deduction" : "topup",
+      description: "Remise du solde à 0",
+      date: new Date().toISOString(),
+      cash: false,
+    });
+    setResetCreditBusy(false);
+    if (!res.ok) {
+      addToast({
+        type: "danger",
+        title: "Remise à zéro impossible",
+        message: res.error ?? "Le solde n'a pas pu être remis à 0.",
+      });
+      return;
+    }
+    setResetCreditStudent(null);
+    addToast({
+      type: "success",
+      title: "Solde remis à 0",
+      message: `${stu.firstName} ${stu.lastName} — l'opération est tracée dans son historique.`,
+    });
   };
 
   const openPrintPayments = (stu: Student) => {
@@ -3234,6 +3284,7 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
       openRepair,
       openAssign,
       openTopup,
+      openResetCredit,
       openPayDebt,
       printStudent: handlePrintStudent,
       openEdit,
@@ -3249,6 +3300,7 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
       openRepair: (stu) => latestActions.current?.openRepair(stu),
       openAssign: (stu) => latestActions.current?.openAssign(stu),
       openTopup: (stu) => latestActions.current?.openTopup(stu),
+      openResetCredit: (stu) => latestActions.current?.openResetCredit(stu),
       openPayDebt: (stu) => latestActions.current?.openPayDebt(stu),
       printStudent: (stu) => latestActions.current?.printStudent(stu),
       openEdit: (stu) => latestActions.current?.openEdit(stu),
@@ -3782,6 +3834,49 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
             <Button onClick={handleTopup}>Valider le dépôt</Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Remettre le solde à 0 — écriture tracée dans l'historique de l'élève */}
+      <Modal
+        open={!!resetCreditStudent}
+        onClose={() => !resetCreditBusy && setResetCreditStudent(null)}
+        title="Remettre le solde à 0"
+      >
+        {resetCreditStudent && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-line bg-canvas p-3 text-xs">
+              <span className="block text-[10px] uppercase text-muted">Élève</span>
+              <strong className="mt-0.5 block text-ink">
+                {resetCreditStudent.firstName} {resetCreditStudent.lastName}
+              </strong>
+              <span className={resetCreditStudent.balance < 0 ? "font-bold text-danger" : "text-muted"}>
+                Solde actuel : {Math.round(resetCreditStudent.balance || 0)} DA
+              </span>
+            </div>
+
+            <div className="flex items-start gap-2.5 rounded-xl border border-warning/30 bg-warning/10 p-3">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+              <p className="text-xs leading-relaxed text-ink">
+                Le crédit de l&apos;élève va être ramené à <strong>0 DA</strong>. Une écriture de{" "}
+                <strong>
+                  {-Math.round(resetCreditStudent.balance || 0) > 0 ? "+" : ""}
+                  {-Math.round(resetCreditStudent.balance || 0)} DA
+                </strong>{" "}
+                est enregistrée et reste visible dans l&apos;historique de l&apos;élève. La caisse
+                n&apos;est pas touchée.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setResetCreditStudent(null)} disabled={resetCreditBusy}>
+                Annuler
+              </Button>
+              <Button variant="danger" onClick={handleResetCredit} disabled={resetCreditBusy}>
+                {resetCreditBusy ? "Remise à zéro…" : "Remettre à 0"}
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* Frais d'inscription : DEUX PORTES, jamais confondues */}
