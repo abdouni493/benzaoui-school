@@ -1252,12 +1252,18 @@ export function AdministrationPage() {
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-muted">Arrivée attendue</label>
+            <label className="mb-1 block text-xs font-semibold text-muted">
+              Heure de début de travail
+            </label>
             <Input type="time" value={dailyStart} onChange={(e) => setDailyStart(e.target.value)} />
+            <p className="mt-1 text-[10px] text-muted">Heure d&apos;arrivée attendue.</p>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-muted">Sortie attendue</label>
+            <label className="mb-1 block text-xs font-semibold text-muted">
+              Heure de fin de travail
+            </label>
             <Input type="time" value={dailyEnd} onChange={(e) => setDailyEnd(e.target.value)} />
+            <p className="mt-1 text-[10px] text-muted">Heure de sortie attendue.</p>
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-muted">

@@ -22,6 +22,10 @@ import {
   Send,
   AlertTriangle,
   Wallet,
+  CalendarX,
+  CheckSquare,
+  Square,
+  Loader2,
 } from "lucide-react";
 import type {
   CoursLevel,
@@ -135,6 +139,8 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
     updateItem,
     addBalance,
     addLedgerLine,
+    resetBalancesToZero,
+    fetchInactiveStudents,
     settleRegistrationFee,
     payRegistrationFeeCash,
     setStudentPassword,
@@ -161,6 +167,8 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
       updateItem: s.updateItem,
       addBalance: s.addBalance,
       addLedgerLine: s.addLedgerLine,
+      resetBalancesToZero: s.resetBalancesToZero,
+      fetchInactiveStudents: s.fetchInactiveStudents,
       settleRegistrationFee: s.settleRegistrationFee,
       payRegistrationFeeCash: s.payRegistrationFeeCash,
       setStudentPassword: s.setStudentPassword,
@@ -192,6 +200,15 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
   const [isScanOpen, setIsScanOpen] = useState(false);
   const [isAlertLowBalanceOpen, setIsAlertLowBalanceOpen] = useState(false);
   const [isDebtorsOpen, setIsDebtorsOpen] = useState(false);
+  // « Élèves inactifs » : la fenêtre qui liste ceux qui ne se sont plus
+  // présentés depuis une période choisie, pour agir dessus en lot.
+  const [isInactiveOpen, setIsInactiveOpen] = useState(false);
+  const [inactiveDays, setInactiveDays] = useState(15);
+  const [inactiveLoading, setInactiveLoading] = useState(false);
+  const [inactiveSearched, setInactiveSearched] = useState(false);
+  const [inactiveResetBusy, setInactiveResetBusy] = useState(false);
+  const [inactiveRows, setInactiveRows] = useState<{ id: string; lastPresent: string | null }[]>([]);
+  const [inactiveSelected, setInactiveSelected] = useState<Set<string>>(new Set());
   const [selectedAlertStudentIds, setSelectedAlertStudentIds] = useState<string[]>([]);
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
 
@@ -1388,6 +1405,92 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
       title: "Solde remis à 0",
       message: `${stu.firstName} ${stu.lastName} — l'opération est tracée dans son historique.`,
     });
+  };
+
+  // --- Élèves inactifs : chercher, (dé)sélectionner, remettre les soldes à 0 ---
+  const openInactive = () => {
+    setInactiveSearched(false);
+    setInactiveRows([]);
+    setInactiveSelected(new Set());
+    setIsInactiveOpen(true);
+  };
+
+  const runInactiveSearch = async () => {
+    const days = Math.max(1, Math.round(inactiveDays || 0));
+    setInactiveLoading(true);
+    const res = await fetchInactiveStudents(days);
+    setInactiveLoading(false);
+    setInactiveSearched(true);
+    if (!res.ok) {
+      setInactiveRows([]);
+      setInactiveSelected(new Set());
+      addToast({
+        type: "danger",
+        title: "Recherche impossible",
+        message: res.error ?? "La liste des élèves inactifs n'a pas pu être lue.",
+      });
+      return;
+    }
+    // On ne garde que les élèves encore présents dans la liste de l'école.
+    const known = new Set(students.map((s) => s.id));
+    const rows = res.rows
+      .filter((r) => known.has(r.id))
+      .sort((a, b) => {
+        // Jamais présent d'abord, puis du plus ancien passage au plus récent.
+        if (!a.lastPresent && !b.lastPresent) return 0;
+        if (!a.lastPresent) return -1;
+        if (!b.lastPresent) return 1;
+        return a.lastPresent.localeCompare(b.lastPresent);
+      });
+    setInactiveRows(rows);
+    setInactiveSelected(new Set());
+  };
+
+  const toggleInactiveOne = (id: string) =>
+    setInactiveSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const allInactiveSelected =
+    inactiveRows.length > 0 && inactiveSelected.size === inactiveRows.length;
+
+  const toggleInactiveAll = () =>
+    setInactiveSelected(
+      allInactiveSelected ? new Set() : new Set(inactiveRows.map((r) => r.id)),
+    );
+
+  const handleInactiveResetSelected = async () => {
+    const ids = [...inactiveSelected];
+    if (ids.length === 0 || inactiveResetBusy) return;
+    if (
+      !window.confirm(
+        `Remettre le solde à 0 pour ${ids.length} élève(s) sélectionné(s) ? Chaque opération est tracée dans l'historique de l'élève.`,
+      )
+    ) {
+      return;
+    }
+    setInactiveResetBusy(true);
+    const res = await resetBalancesToZero(ids);
+    setInactiveResetBusy(false);
+    if (!res.ok && res.done === 0) {
+      addToast({
+        type: "danger",
+        title: "Remise à zéro impossible",
+        message: "Aucun solde n'a pu être remis à 0. Réessayez.",
+      });
+      return;
+    }
+    addToast({
+      type: res.failed.length ? "warning" : "success",
+      title: "Soldes remis à 0",
+      message: res.failed.length
+        ? `${res.done} élève(s) traité(s), ${res.failed.length} en échec.`
+        : `${res.done} élève(s) — chaque opération est tracée dans l'historique.`,
+    });
+    setInactiveSelected(new Set());
   };
 
   const openPrintPayments = (stu: Student) => {
@@ -3333,6 +3436,9 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button onClick={openInactive} variant="outline" className="flex items-center gap-2">
+            <CalendarX className="h-4 w-4" /> Élèves inactifs
+          </Button>
           <Button onClick={() => setIsScanOpen(true)} variant="outline" className="flex items-center gap-2">
             <Scan className="h-4 w-4" /> Scanner une carte
           </Button>
@@ -3833,6 +3939,160 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
             </Button>
             <Button onClick={handleTopup}>Valider le dépôt</Button>
           </div>
+        </div>
+      </Modal>
+
+      {/* Élèves inactifs — ceux qui ne se sont plus présentés depuis une période
+          choisie. Sélection en lot, puis remise des soldes à 0 d'un seul geste. */}
+      <Modal
+        open={isInactiveOpen}
+        onClose={() => !inactiveResetBusy && setIsInactiveOpen(false)}
+        title="Élèves qui ne se sont plus présentés"
+        wide
+      >
+        <div className="space-y-4">
+          <p className="text-xs leading-relaxed text-muted">
+            Choisissez une période : l&apos;écran liste les élèves qui ne se sont{" "}
+            <strong>plus présentés</strong> (aucune présence enregistrée) depuis ce nombre de jours,
+            à compter d&apos;aujourd&apos;hui. Sélectionnez-les, puis remettez leur solde à 0 comme
+            le ferait le bouton individuel.
+          </p>
+
+          <div className="flex flex-wrap items-end gap-3 rounded-xl border border-line bg-canvas/40 p-3">
+            <div className="w-32">
+              <label className="mb-1 block text-xs font-semibold text-muted">
+                Période (jours)
+              </label>
+              <Input
+                type="number"
+                min={1}
+                max={3650}
+                value={inactiveDays}
+                onChange={(e) => setInactiveDays(Number(e.target.value))}
+              />
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[10, 15, 30, 60].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setInactiveDays(d)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-all ${
+                    inactiveDays === d
+                      ? "border-primary bg-primary text-white"
+                      : "border-line bg-surface text-muted hover:text-ink"
+                  }`}
+                >
+                  {d} j
+                </button>
+              ))}
+            </div>
+            <Button
+              onClick={runInactiveSearch}
+              disabled={inactiveLoading || inactiveDays < 1}
+              className="flex items-center gap-2"
+            >
+              {inactiveLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Search className="h-4 w-4" />
+              )}
+              Rechercher
+            </Button>
+          </div>
+
+          {inactiveSearched && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={toggleInactiveAll}
+                    disabled={inactiveRows.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-line px-3 py-2 text-xs font-semibold text-muted transition-colors hover:border-primary/50 hover:text-ink disabled:opacity-40"
+                  >
+                    {allInactiveSelected ? (
+                      <CheckSquare className="h-3.5 w-3.5 text-primary" />
+                    ) : (
+                      <Square className="h-3.5 w-3.5" />
+                    )}
+                    {allInactiveSelected ? "Tout désélectionner" : "Tout sélectionner"}
+                  </button>
+                  <span className="text-xs text-muted">
+                    <strong className="font-mono text-ink">{inactiveRows.length}</strong> élève(s) ·{" "}
+                    <strong className="font-mono text-primary">{inactiveSelected.size}</strong>{" "}
+                    sélectionné(s)
+                  </span>
+                </div>
+                <Button
+                  onClick={handleInactiveResetSelected}
+                  disabled={inactiveSelected.size === 0 || inactiveResetBusy}
+                  variant="danger"
+                  className="flex items-center gap-2"
+                >
+                  {inactiveResetBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Wallet className="h-4 w-4" />
+                  )}
+                  Remettre le solde à 0 ({inactiveSelected.size})
+                </Button>
+              </div>
+
+              {inactiveRows.length === 0 ? (
+                <div className="rounded-xl border border-line bg-canvas p-6 text-center text-sm text-muted">
+                  Aucun élève sans présence sur cette période. 🎉
+                </div>
+              ) : (
+                <div className="max-h-[50vh] space-y-1.5 overflow-y-auto pr-1">
+                  {inactiveRows.map((row) => {
+                    const stu = students.find((s) => s.id === row.id);
+                    if (!stu) return null;
+                    const checked = inactiveSelected.has(row.id);
+                    const bal = Math.round(stu.balance || 0);
+                    return (
+                      <label
+                        key={row.id}
+                        className={`flex cursor-pointer items-center gap-3 rounded-xl border p-2.5 transition-colors ${
+                          checked ? "border-primary bg-primary-50/60" : "border-line bg-surface hover:border-primary/40"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleInactiveOne(row.id)}
+                          className="h-4 w-4 accent-[var(--primary)]"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <strong className="block truncate text-sm text-ink">
+                            {stu.firstName} {stu.lastName}
+                          </strong>
+                          <span className="block truncate text-[11px] text-muted">
+                            {stu.phone || "—"}
+                            {stu.rfid ? ` · ${stu.rfid}` : ""}
+                          </span>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <span className="block text-[10px] uppercase text-muted">
+                            Dernière présence
+                          </span>
+                          <span className="block text-xs font-semibold text-ink">
+                            {row.lastPresent ? formatDateFr(row.lastPresent) : "Jamais"}
+                          </span>
+                        </div>
+                        <div className="w-24 shrink-0 text-right">
+                          <span className="block text-[10px] uppercase text-muted">Solde</span>
+                          <span className={`block text-xs font-bold ${bal < 0 ? "text-danger" : "text-ink"}`}>
+                            {bal} DA
+                          </span>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
         </div>
       </Modal>
 

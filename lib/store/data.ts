@@ -1535,6 +1535,19 @@ interface DataActions {
     moduleId?: string;
     cash?: boolean;
   }) => Promise<BalanceTxResult>;
+  /** Remet à 0 le solde de PLUSIEURS élèves d'un coup — exactement la même
+   *  écriture tracée que « Remettre le solde à 0 » par élève, mais un seul
+   *  rafraîchissement à la fin plutôt qu'un par élève. */
+  resetBalancesToZero: (
+    ids: string[],
+  ) => Promise<{ ok: boolean; done: number; failed: string[] }>;
+  /** Les élèves qui n'ont AUCUNE présence (présent ou en retard) depuis
+   *  `days` jours — lu en base, car l'application ne garde en mémoire que les
+   *  présences du jour. `lastPresent` est `null` quand l'élève n'a jamais été
+   *  présent. */
+  fetchInactiveStudents: (
+    days: number,
+  ) => Promise<{ ok: boolean; error?: string; rows: { id: string; lastPresent: string | null }[] }>;
   /** Ramène le solde stocké d'UN élève à la somme de son historique — ce que
    *  `reconcile_student_balances` fait pour toute l'école d'un coup. */
   alignStudentBalance: (studentId: string) => Promise<{ ok: boolean; from?: number; to?: number; error?: string }>;
@@ -3587,6 +3600,55 @@ export const useData = create<DataStore>((set, get) => ({
     }
     await get().refresh();
     return { ok: true, txId: line.txId, newBalance: line.newBalance, cashAdjusted };
+  },
+
+  // Remise à 0 EN LOT : une ligne tracée par élève (comme « Remettre le solde à
+  // 0 »), toutes écrites avant un unique rafraîchissement — vingt élèves ne
+  // déclenchent plus vingt rechargements complets de l'écran.
+  resetBalancesToZero: async (ids) => {
+    const supabase = createClient();
+    const students = get().students;
+    const now = new Date().toISOString();
+    const failed: string[] = [];
+    let done = 0;
+    for (const id of ids) {
+      const stu = students.find((s) => s.id === id);
+      if (!stu) {
+        failed.push(id);
+        continue;
+      }
+      const current = Math.round(stu.balance || 0);
+      if (current === 0) continue; // déjà à 0 — aucune écriture nécessaire
+      const line = await writeLedgerLine(supabase, {
+        studentId: id,
+        // L'opposé du solde : un crédit descend par un débit, une dette remonte
+        // par un crédit — dans les deux cas, on arrive à 0.
+        amount: -current,
+        type: current > 0 ? "deduction" : "topup",
+        description: "Remise du solde à 0",
+        date: now,
+      });
+      if (!line.ok) failed.push(id);
+      else done += 1;
+    }
+    await get().refresh();
+    return { ok: failed.length === 0, done, failed };
+  },
+
+  fetchInactiveStudents: async (days) => {
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc("inactive_students", {
+      p_days: Math.max(0, Math.round(days)),
+    });
+    if (error || !data) {
+      console.error("Lecture des élèves inactifs impossible:", error?.message);
+      return { ok: false, error: error?.message ?? "Lecture impossible.", rows: [] };
+    }
+    const rows = (data as { sid: string; last_present: string | null }[]).map((r) => ({
+      id: r.sid,
+      lastPresent: r.last_present,
+    }));
+    return { ok: true, rows };
   },
 
   // La réparation d'un « Solde à vérifier », pour UN élève : le solde stocké
