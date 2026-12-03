@@ -90,10 +90,12 @@ import {
 import { StudentCardGrid, type StudentCardActions } from "@/components/students/StudentCard";
 import { StudentRepairModal } from "@/components/students/StudentRepairModal";
 import { DeleteStudentDialog } from "@/components/students/DeleteStudentDialog";
+import { DeleteStudentsBulkDialog } from "@/components/students/DeleteStudentsBulkDialog";
 import {
   StudentsToolbar,
   type StudentFilter,
   type StudentSort,
+  type StudentsSelection,
 } from "@/components/students/StudentsToolbar";
 
 /** Domaine des identifiants du portail. Les comptes élèves ne servent qu'à se
@@ -186,6 +188,15 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
   const [searchQuery, setSearchQuery] = useState("");
   const [filterType, setFilterType] = useState<StudentFilter>("all");
   const [sortBy, setSortBy] = useState<StudentSort>("recent");
+
+  // Sélection multiple : cocher des fiches (une par une ou toutes celles que le
+  // filtre affiche), puis les supprimer d'un seul geste — même garde-fou que
+  // pour une fiche seule (le mot SUPPRIMER).
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
+  /** « Carte » : la fiche d'un élève seule, comme depuis l'écran Présences. */
+  const [cardStudentId, setCardStudentId] = useState<string | null>(null);
 
   // Modals
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -553,6 +564,7 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
       paid: students.length - debtors.length,
       free: students.filter((s) => s.isFree).length,
       drift: driftByStudent.size,
+      unenrolled: students.filter((s) => s.subscriptionIds.length === 0).length,
     }),
     [students, debtors, soonStudents, driftByStudent],
   );
@@ -586,6 +598,9 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
         if (filterType === "free") return s.isFree;
         if (filterType === "soon") return soon?.has(s.id) ?? false;
         if (filterType === "drift") return debtOf(s).drift !== 0;
+        // « Non inscrits » : plus aucun module suivi — désinscrits de tous
+        // leurs emplois du temps, mais leur historique est intact.
+        if (filterType === "unenrolled") return s.subscriptionIds.length === 0;
 
         return true;
       })
@@ -3374,6 +3389,42 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
     );
   };
 
+  // ---- Sélection multiple ----------------------------------------------------
+  // Ce que « tout sélectionner » coche : exactement ce que le filtre et la
+  // recherche affichent, jamais l'école entière.
+  const toggleSelectOne = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const selection = useMemo<StudentsSelection>(
+    () => ({
+      active: selectMode,
+      onToggleActive: () => {
+        setSelectMode((on) => !on);
+        setSelectedIds(new Set());
+      },
+      count: selectedIds.size,
+      shown: filteredStudents.length,
+      onSelectAll: () => setSelectedIds(new Set(filteredStudents.map((s) => s.id))),
+      onClear: () => setSelectedIds(new Set()),
+      onDeleteSelected: () => {
+        if (selectedIds.size > 0) setIsBulkDeleteOpen(true);
+      },
+    }),
+    [selectMode, selectedIds, filteredStudents],
+  );
+
+  /** Les cochés encore présents dans ce que l'écran affiche. */
+  const selectedForDelete = useMemo(
+    () => filteredStudents.filter((s) => selectedIds.has(s.id)).map((s) => s.id),
+    [filteredStudents, selectedIds],
+  );
+
   // ---- Ce que les cartes déclenchent, en un objet STABLE ----------------------
   // Les fonctions ci-dessus sont recréées à chaque rendu ; les passer telles
   // quelles aux cartes forcerait chacune à se redessiner à chaque lettre tapée.
@@ -3384,6 +3435,7 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
     latestActions.current = {
       openWhatsApp,
       openDetails,
+      openCard: (stu: Student) => setCardStudentId(stu.id),
       openRepair,
       openAssign,
       openTopup,
@@ -3400,6 +3452,7 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
     () => ({
       openWhatsApp: (stu, focus) => latestActions.current?.openWhatsApp(stu, focus),
       openDetails: (stu) => latestActions.current?.openDetails(stu),
+      openCard: (stu) => latestActions.current?.openCard(stu),
       openRepair: (stu) => latestActions.current?.openRepair(stu),
       openAssign: (stu) => latestActions.current?.openAssign(stu),
       openTopup: (stu) => latestActions.current?.openTopup(stu),
@@ -3417,6 +3470,13 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
   );
 
   const parentById = useMemo(() => new Map(parents.map((p) => [p.id, p])), [parents]);
+
+  /** L'élève dont la « Carte » est ouverte — relu dans le store pour que la
+   *  fenêtre suive chaque recharge ou régularisation faite depuis elle. */
+  const cardStudent = useMemo(
+    () => (cardStudentId ? students.find((s) => s.id === cardStudentId) ?? null : null),
+    [students, cardStudentId],
+  );
 
   return (
     <div>
@@ -3477,6 +3537,7 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
           setSelectedAlertStudentIds(soonStudents.map((s) => s.id));
           setIsAlertLowBalanceOpen(true);
         }}
+        selection={selection}
       />
 
 
@@ -3494,6 +3555,9 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
         actions={cardActions}
         resetKey={`${deferredSearch}|${filterType}|${sortBy}`}
         single={!!focusStudentId}
+        selectable={selectMode && !focusStudentId}
+        selectedIds={selectedIds}
+        onToggleSelect={toggleSelectOne}
       />
 
       {/* Creation Modal */}
@@ -3684,6 +3748,46 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
         onClose={() => setDeletingStudentId(null)}
         onDeleted={() => setOverlayStudentId(null)}
       />
+
+      {/* Suppression groupée : ce que la sélection emporte, dit avant de partir. */}
+      <DeleteStudentsBulkDialog
+        ids={selectedForDelete}
+        open={isBulkDeleteOpen}
+        onClose={() => setIsBulkDeleteOpen(false)}
+        onDone={(deleted) => {
+          setSelectedIds((prev) => {
+            const next = new Set(prev);
+            for (const id of deleted) next.delete(id);
+            return next;
+          });
+          setOverlayStudentId(null);
+        }}
+      />
+
+      {/* « Carte » : la fiche d'un élève seule, avec tous ses gestes — la même
+          fenêtre que le bouton « Carte » de l'écran Présences. */}
+      <Modal
+        open={!!cardStudentId}
+        onClose={() => setCardStudentId(null)}
+        title="Carte de l'élève"
+        size="lg"
+      >
+        {cardStudentId && cardStudent ? (
+          <StudentCardGrid
+            key={cardStudentId}
+            students={[cardStudent]}
+            debtOf={debtOf}
+            overlayStudentId={overlayStudentId}
+            parentById={parentById}
+            labelOf={getModuleLabel}
+            actions={cardActions}
+            resetKey={cardStudentId}
+            single
+          />
+        ) : (
+          <p className="py-6 text-center text-sm text-muted">Cet élève n&apos;existe plus.</p>
+        )}
+      </Modal>
 
       {/* « Régulariser la situation » : paiements, transactions, présences et
           absences de l'élève, corrigeables et complétables à la date voulue. */}

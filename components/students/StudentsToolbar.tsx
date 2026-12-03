@@ -7,14 +7,34 @@ import {
   Bell,
   Gift,
   ListChecks,
+  MinusSquare,
   Scale,
   Search,
+  SquareCheck,
+  Trash2,
+  UserMinus,
   Users,
   X,
 } from "lucide-react";
 import { Select } from "@/components/ui/SearchInput";
 
-export type StudentFilter = "all" | "debt" | "soon" | "paid" | "free" | "drift";
+export type StudentFilter = "all" | "debt" | "soon" | "paid" | "free" | "drift" | "unenrolled";
+
+/** La barre de sélection : (dé)sélectionner tout, puis supprimer d'un geste.
+ *  Elle n'apparaît que quand l'écran est en mode sélection. */
+export interface StudentsSelection {
+  /** le mode sélection est-il actif ? */
+  active: boolean;
+  /** activer / quitter le mode sélection */
+  onToggleActive: () => void;
+  /** nombre d'élèves cochés */
+  count: number;
+  /** nombre d'élèves affichés (ce que « tout sélectionner » cocherait) */
+  shown: number;
+  onSelectAll: () => void;
+  onClear: () => void;
+  onDeleteSelected: () => void;
+}
 export type StudentSort = "recent" | "name" | "balance";
 
 /**
@@ -37,6 +57,7 @@ export function StudentsToolbar({
   shown,
   onOpenDebtors,
   onOpenLowBalance,
+  selection,
 }: {
   counts: Record<StudentFilter, number>;
   totalOwed: number;
@@ -49,10 +70,12 @@ export function StudentsToolbar({
   shown: number;
   onOpenDebtors: () => void;
   onOpenLowBalance: () => void;
+  /** (dé)sélection multiple + suppression groupée — absent = pas de sélection */
+  selection?: StudentsSelection;
 }) {
   return (
     <div className="mb-6 space-y-3">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-7">
         <StatTile
           active={filter === "all"}
           onClick={() => onFilter("all")}
@@ -88,6 +111,15 @@ export function StudentsToolbar({
           label="Solde à vérifier"
           value={counts.drift}
           hint={counts.drift > 0 ? "Écart avec l'historique" : "Aucun écart"}
+          tone="warning"
+        />
+        <StatTile
+          active={filter === "unenrolled"}
+          onClick={() => onFilter("unenrolled")}
+          icon={<UserMinus className="h-4 w-4" />}
+          label="Non inscrits"
+          value={counts.unenrolled}
+          hint={counts.unenrolled > 0 ? "Aucun module suivi" : "Tout le monde est inscrit"}
           tone="warning"
         />
         <StatTile
@@ -142,6 +174,21 @@ export function StudentsToolbar({
               <option value="balance">Solde le plus bas d&apos;abord</option>
             </Select>
           </label>
+          {selection && (
+            <button
+              type="button"
+              onClick={selection.onToggleActive}
+              title="Cocher plusieurs élèves pour les supprimer d'un seul geste"
+              className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                selection.active
+                  ? "border-transparent bg-gradient-primary text-white"
+                  : "border-line text-muted hover:border-primary/50 hover:text-ink"
+              }`}
+            >
+              {selection.active ? <X className="h-3.5 w-3.5" /> : <SquareCheck className="h-3.5 w-3.5" />}
+              {selection.active ? "Quitter la sélection" : "Sélectionner"}
+            </button>
+          )}
           {filter !== "all" && (
             <button
               type="button"
@@ -153,6 +200,43 @@ export function StudentsToolbar({
           )}
         </div>
       </div>
+
+      {/* La barre de sélection : ce qui est coché, et le seul geste qui en part. */}
+      {selection?.active && (
+        <div className="flex flex-col gap-2 rounded-2xl border border-primary/40 bg-primary-50/40 p-2.5 card-shadow sm:flex-row sm:items-center sm:justify-between">
+          <span className="text-xs font-semibold text-ink">
+            <strong className="font-mono text-primary dark:text-rose-200">{selection.count}</strong> élève(s)
+            sélectionné(s) sur {selection.shown} affiché(s)
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={selection.onSelectAll}
+              disabled={selection.shown === 0 || selection.count === selection.shown}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink transition-colors hover:border-primary/50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <SquareCheck className="h-3.5 w-3.5 text-primary" /> Tout sélectionner
+            </button>
+            <button
+              type="button"
+              onClick={selection.onClear}
+              disabled={selection.count === 0}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink transition-colors hover:border-primary/50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <MinusSquare className="h-3.5 w-3.5 text-muted" /> Tout désélectionner
+            </button>
+            <button
+              type="button"
+              onClick={selection.onDeleteSelected}
+              disabled={selection.count === 0}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-bold text-rose-600 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40 dark:text-rose-300"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Supprimer la sélection
+              {selection.count > 0 && ` (${selection.count})`}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

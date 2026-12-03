@@ -10,6 +10,7 @@ import {
   Edit,
   Eye,
   Gift,
+  IdCard,
   MessageCircle,
   MoreVertical,
   Phone,
@@ -33,6 +34,8 @@ import type { Parent, Student } from "@/lib/types";
 export interface StudentCardActions {
   openWhatsApp: (stu: Student, focus: "student" | "parent") => void;
   openDetails: (stu: Student) => void;
+  /** « Carte » : la fiche de l'élève seule, comme depuis l'écran Présences */
+  openCard: (stu: Student) => void;
   openAssign: (stu: Student) => void;
   openTopup: (stu: Student) => void;
   /** « Remettre le solde à 0 » : une écriture tracée ramène le crédit à zéro */
@@ -114,6 +117,9 @@ export const StudentCard = memo(function StudentCard({
   parent,
   labelOf,
   actions,
+  selectable,
+  selected,
+  onToggleSelect,
 }: {
   stu: Student;
   debt: StudentDebt;
@@ -121,6 +127,10 @@ export const StudentCard = memo(function StudentCard({
   parent?: Parent;
   labelOf: (subId: string) => string;
   actions: StudentCardActions;
+  /** l'écran est en mode sélection : la carte porte sa case à cocher */
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (id: string) => void;
 }) {
   const registrationDue = stu.registrationDue ?? 0;
   const toneKey: ToneKey = debt.alert ? "danger" : debt.drift !== 0 ? "warning" : stu.isFree ? "free" : "success";
@@ -155,7 +165,12 @@ export const StudentCard = memo(function StudentCard({
   const sharedDetail = details.size === 1 ? [...details][0] : "";
 
   return (
-    <Card gradient className="group relative flex h-full flex-col overflow-hidden">
+    <Card
+      gradient
+      className={`group relative flex h-full flex-col overflow-hidden ${
+        selectable && selected ? "ring-2 ring-primary" : ""
+      }`}
+    >
       {/* Le ton de la fiche, en une barre */}
       <div className={`h-1 w-full shrink-0 bg-gradient-to-r ${tone.bar}`} />
 
@@ -164,6 +179,16 @@ export const StudentCard = memo(function StudentCard({
       <div className="flex flex-1 flex-col gap-3 p-4">
         {/* ---- Identité ---------------------------------------------------- */}
         <div className="flex items-start gap-3">
+          {selectable && (
+            <input
+              type="checkbox"
+              checked={!!selected}
+              onChange={() => onToggleSelect?.(stu.id)}
+              aria-label={`Sélectionner ${stu.firstName} ${stu.lastName}`}
+              title="Sélectionner cet élève"
+              className="mt-3.5 h-4 w-4 shrink-0 cursor-pointer accent-primary"
+            />
+          )}
           <button
             type="button"
             onClick={() => actions.openDetails(stu)}
@@ -302,8 +327,13 @@ export const StudentCard = memo(function StudentCard({
       </div>
 
       {/* ---- Les trois gestes du guichet ---------------------------------- */}
-      <div className="grid shrink-0 grid-cols-3 divide-x divide-line border-t border-line bg-surface/40 rtl:divide-x-reverse">
+      <div className="grid shrink-0 grid-cols-4 divide-x divide-line border-t border-line bg-surface/40 rtl:divide-x-reverse">
         <FooterButton icon={<Eye className="h-3.5 w-3.5" />} label="Fiche" onClick={() => actions.openDetails(stu)} />
+        <FooterButton
+          icon={<IdCard className="h-3.5 w-3.5" />}
+          label="Carte"
+          onClick={() => actions.openCard(stu)}
+        />
         <FooterButton icon={<Wallet className="h-3.5 w-3.5" />} label="Recharger" onClick={() => actions.openTopup(stu)} />
         <FooterButton
           icon={<Wrench className="h-3.5 w-3.5" />}
@@ -420,6 +450,13 @@ function CardMenu({ stu, parent, actions }: { stu: Student; parent?: Parent; act
         <MenuButton onClick={() => actions.openDetails(stu)} icon={<Eye className="h-3.5 w-3.5 text-primary" />}>
           Voir la fiche
         </MenuButton>
+        <MenuButton
+          onClick={() => actions.openCard(stu)}
+          title="Ouvrir la carte de l'élève seule (recharge, dette, inscriptions, régularisation…)"
+          icon={<IdCard className="h-3.5 w-3.5 text-primary" />}
+        >
+          Carte de l&apos;élève
+        </MenuButton>
         <MenuButton onClick={() => actions.openRepair(stu)} icon={<Wrench className="h-3.5 w-3.5 text-amber-500" />}>
           Régulariser
         </MenuButton>
@@ -508,6 +545,9 @@ export function StudentCardGrid({
   actions,
   resetKey,
   single,
+  selectable,
+  selectedIds,
+  onToggleSelect,
 }: {
   students: Student[];
   debtOf: (stu: Student) => StudentDebt;
@@ -519,6 +559,10 @@ export function StudentCardGrid({
   resetKey: string;
   /** une seule carte, pleine largeur (fenêtre ouverte depuis un autre écran) */
   single?: boolean;
+  /** mode sélection : chaque carte porte sa case à cocher */
+  selectable?: boolean;
+  selectedIds?: Set<string>;
+  onToggleSelect?: (id: string) => void;
 }) {
   const [shown, setShown] = useState({ key: resetKey, count: CARDS_PER_STEP });
   const count = shown.key === resetKey ? shown.count : CARDS_PER_STEP;
@@ -553,6 +597,9 @@ export function StudentCardGrid({
             parent={stu.parentId ? parentById.get(stu.parentId) : undefined}
             labelOf={labelOf}
             actions={actions}
+            selectable={selectable}
+            selected={selectedIds?.has(stu.id) ?? false}
+            onToggleSelect={onToggleSelect}
           />
         ))}
       </div>
