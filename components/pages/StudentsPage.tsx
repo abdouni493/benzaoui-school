@@ -4086,6 +4086,20 @@ export function StudentsPage({ focusStudentId }: { focusStudentId?: string } = {
                             {bal} DA
                           </span>
                         </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            // Le bouton vit dans un <label> : sans ça, le clic
+                            // cocherait aussi la case.
+                            e.preventDefault();
+                            e.stopPropagation();
+                            openDetails(stu);
+                          }}
+                          title="Ouvrir la carte de l'élève (recharge, dette, inscriptions, régularisation…)"
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-muted transition-colors hover:border-primary/50 hover:text-primary"
+                        >
+                          <Eye className="h-4 w-4" />
+                        </button>
                       </label>
                     );
                   })}
